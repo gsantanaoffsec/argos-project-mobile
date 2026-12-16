@@ -1,0 +1,384 @@
+package br.com.argos.audit
+
+import android.content.Intent
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import br.com.argos.audit.data.AndroidAudit
+import br.com.argos.audit.data.LocalHistory
+import br.com.argos.audit.data.snapshotKey
+import br.com.argos.audit.domain.*
+import br.com.argos.audit.domain.State
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    private var refresh by mutableIntStateOf(0)
+    private val scanLock = Mutex()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val audit = AndroidAudit(this)
+        val history = LocalHistory(applicationContext)
+        setContent {
+            val dark = isSystemInDarkTheme()
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF9FDBCA))
+                else lightColorScheme(primary = Color(0xFF146858))) {
+                Argos(lifecycle, refresh, { refresh++ }) {
+                    val (apps, update) = withContext(Dispatchers.IO) {
+                        scanLock.withLock {
+                            val started = System.currentTimeMillis()
+                            val apps = audit.scan { ensureActive() }
+                            ensureActive()
+                            apps to history.prepare(apps, started, System.currentTimeMillis())
+                        }
+                    }
+                    if (lifecycle.currentState != Lifecycle.State.RESUMED) throw CancellationException()
+                    history.save(update)
+                    Scan(apps, update.changes)
+                }
+            }
+        }
+    }
+
+}
+
+private data class Scan(val apps: List<AuditedApp>, val grants: List<GrantChange>)
+private enum class Screen(val title: String, val symbol: String) {
+    APPS("Apps", "▤"), CALL("Ligação", "!"), HELP("Ajuda", "?")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, scan: suspend () -> Scan) {
+    val context = LocalContext.current
+    var page by rememberSaveable { mutableStateOf(Screen.APPS) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<Scan?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val open: (List<Intent>) -> Unit = { intents ->
+        if (intents.none { openSystemSettings(context, it) }) {
+            scope.launch { snackbar.showSnackbar("Atalho indisponível. Abra as Configurações do aparelho.") }
+        }
+    }
+    LaunchedEffect(lifecycle, refresh) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            loading = true
+            failed = false
+            try {
+                result = scan()
+                if (selected != null && result?.apps?.none { it.id == selected } == true) selected = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                loading = false
+            }
+        }
+    }
+    BackHandler(enabled = selected != null || page != Screen.APPS) {
+        if (selected != null) selected = null else page = Screen.APPS
+    }
+    val data = result
+    val app = data?.apps?.find { it.id == selected }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selected != null) "Detalhes do app" else "Argos") },
+                navigationIcon = { if (selected != null) TextButton(onClick = { selected = null }) { Text("Voltar") } },
+                actions = { TextButton(onClick = refreshNow, enabled = !loading) { Text("Atualizar") } },
+            )
+        },
+        bottomBar = {
+            if (selected == null) NavigationBar {
+                Screen.entries.forEach { screen ->
+                    NavigationBarItem(selected = page == screen, onClick = { page = screen },
+                        icon = { Text(screen.symbol, fontWeight = FontWeight.Bold) }, label = { Text(screen.title) })
+                }
+            }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) Text(if (data == null) "Não foi possível ler os apps. Toque em Atualizar para tentar novamente."
+                else "Dados desatualizados. Toque em Atualizar para tentar novamente.",
+                Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            when {
+                app != null -> Detail(app, open)
+                page == Screen.HELP -> Help()
+                page == Screen.CALL -> CallMode(data, { selected = it }, open)
+                data != null -> Dashboard(data, { selected = it })
+                loading -> Text("Lendo os apps deste perfil…", Modifier.padding(20.dp))
+            }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun openSystemSettings(context: Context, intent: Intent): Boolean = runCatching {
+    val target = context.packageManager.resolveActivity(intent,
+        PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo
+        ?: return false
+    if (!target.exported || target.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) return false
+    context.startActivity(Intent(intent).setClassName(target.packageName, target.name))
+}.isSuccess
+
+@Composable
+private fun Dashboard(scan: Scan, select: (String) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Panel {
+                Heading("Auditoria de permissões")
+                val priority = scan.apps.count { it.risk.level >= Level.HIGH }
+                Text("$priority de ${scan.apps.size} apps com prioridade alta ou crítica")
+                scan.apps.firstOrNull()?.let { RiskLabel(it.risk.level) }
+                Text("O Argos destaca o que vale revisar. Não detecta malware nem atesta que um app é seguro.")
+            }
+        }
+        item { Heading("Apps deste perfil") }
+        if (scan.apps.isEmpty()) item { Text("Nenhum outro app visível neste perfil.") }
+        items(scan.apps, key = { it.id }) { AppCard(it, select) }
+    }
+}
+
+@Composable
+private fun CallMode(scan: Scan?, select: (String) -> Unit, open: (List<Intent>) -> Unit) {
+    val now = System.currentTimeMillis()
+    val apps = scan?.apps.orEmpty()
+    val recent = apps.filter { isRecent(it.installedAt, now) }
+        .sortedWith(compareBy<AuditedApp> { it.evidence.source == Source.SYSTEM }.thenByDescending { it.installedAt })
+    val byKey = apps.associateBy { it.snapshotKey }
+    val changes = scan?.grants.orEmpty().filter { isRecent(it.after, now) }
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Heading("Ligação suspeita")
+            Text("Ninguém legítimo pede para instalar APK por telefone.", fontWeight = FontWeight.Bold)
+            Text("Encerre a ligação e confirme pelo canal oficial da empresa.")
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Panel {
+                Heading("Revise os acessos nas Configurações")
+                OutlinedButton(onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
+                    Text("Acessibilidade")
+                }
+                OutlinedButton(onClick = { open(listOf(
+                    Intent("android.settings.DEVICE_ADMIN_SETTINGS"),
+                    Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"),
+                    Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS),
+                )) }) { Text("Administradores do dispositivo") }
+                Text("Se o aparelho abrir Segurança, busque por “Apps de administração do dispositivo”.")
+            }
+        }
+        item {
+            Heading("Mudanças de permissões observadas")
+            Text("O Argos compara duas auditorias. Não vê a hora exata da concessão nem o histórico anterior à primeira leitura.")
+        }
+        if (scan != null && changes.isEmpty()) item { Text("Nenhuma mudança recente foi confirmada nas leituras feitas pelo Argos.") }
+        items(changes, key = { "grant:${it.app}:${it.permission}" }) { change ->
+            val app = byKey[change.app]
+            if (app != null) Panel {
+                Text("${app.name} · ${permissionName(change.permission)}", fontWeight = FontWeight.Bold)
+                Text("Passou a constar como concedida entre ${date(change.after, DateFormat.MEDIUM)} e ${date(change.observedAt, DateFormat.MEDIUM)}.")
+                TextButton(onClick = { select(app.id) }) { Text("Ver app") }
+            }
+        }
+        item { Heading("Instalados nas últimas 24 horas") }
+        if (scan != null && recent.isEmpty()) item { Text("Nenhuma instalação recente foi encontrada neste perfil.") }
+        items(recent, key = { it.id }) { AppCard(it, select) }
+    }
+}
+
+@Composable
+private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
+    val packageUri = Uri.fromParts("package", app.id, null)
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Panel {
+                Heading(app.name)
+                Text(app.id)
+                RiskLabel(app.risk.level)
+                Text("${app.risk.score} pontos de atenção. Isso não é um diagnóstico.")
+                Text("Origem: ${app.evidence.source.label}${app.installer?.let { " ($it)" }.orEmpty()}")
+                Text("Instalado em: ${date(app.installedAt)}")
+                Text("Última atualização: ${date(app.updatedAt)}")
+                Button(onClick = { open(listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri), Intent(Settings.ACTION_SETTINGS))) }) {
+                    Text("Abrir configurações do app")
+                }
+            }
+        }
+        item {
+            Panel {
+                Heading("O que explica a nota")
+                if (app.risk.signals.isEmpty()) Text("Nenhum dos sinais avaliados foi observado. Isso não garante segurança.")
+                app.risk.signals.forEach { Text("+${it.points} · ${it.description}") }
+                app.risk.combinations.forEach { Text("+${it.points} · ${it.description}", fontWeight = FontWeight.Bold) }
+            }
+        }
+        item {
+            Panel {
+                Heading("Acessos especiais")
+                Text("Acessibilidade: ${app.evidence.accessibility.label}")
+                Text("Administrador do dispositivo: ${app.evidence.admin.label}")
+                Text("Sobrepor outros apps: ${app.evidence.overlay.appOpLabel}")
+                Text("Instalar apps desconhecidos: ${app.evidence.installApps.appOpLabel}")
+                Text(if (app.evidence.bootRequested) "Inicialização: permissão para receber aviso de boot declarada. Não comprova execução."
+                    else "Inicialização: permissão de aviso de boot não declarada.")
+                OutlinedButton(onClick = { open(listOf(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri), Intent(Settings.ACTION_SETTINGS))) }) {
+                    Text("Revisar sobreposição")
+                }
+                OutlinedButton(onClick = { open(listOf(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri), Intent(Settings.ACTION_SETTINGS))) }) {
+                    Text("Revisar instalação de apps")
+                }
+            }
+        }
+        item {
+            Heading("Permissões solicitadas (${app.permissions.size})")
+            Text("Concedida é a marca registrada pelo Android; ela não comprova uso e não substitui a checagem de acessos especiais.")
+        }
+        items(app.permissions, key = { it.name }) { permission ->
+            ListItem(headlineContent = { Text(permissionName(permission.name)) },
+                supportingContent = { Text(when (permission.granted) { true -> "Concedida"; false -> "Não concedida"; null -> "Não foi possível verificar" }) })
+        }
+    }
+}
+
+@Composable
+private fun Help() {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Panel { Heading("Como ler o risco"); Text("Baixo: poucos sinais. Médio: vale conferir. Alto e crítico: certas combinações merecem atenção prioritária. O Argos não declara que um app é malicioso.") } }
+        item { Panel { Heading("Um acesso pode ser legítimo"); Text("Leitores de tela usam Acessibilidade. Apps de trabalho podem usar administração do dispositivo. Antes de revogar, confira se você reconhece o app e precisa daquele acesso.") } }
+        item { Panel { Heading("O que o Argos não vê"); Text("Uma permissão concedida não revela se ela foi usada. Certos acessos só podem ser confirmados nas Configurações. As telas e os dados disponíveis podem variar por Android, fabricante e perfil.") } }
+        item { Panel { Heading("Privacidade"); Text("A auditoria ocorre somente em primeiro plano. O Argos não usa Internet. As leituras de permissões recentes ficam neste aparelho; você pode apagá-las limpando os dados do app.") } }
+    }
+}
+
+@Composable
+private fun AppCard(app: AuditedApp, select: (String) -> Unit) {
+    OutlinedCard(onClick = { select(app.id) }, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(app.id, style = MaterialTheme.typography.bodySmall)
+            Text("Instalado: ${date(app.installedAt)} · ${app.evidence.source.label}")
+            Text("Atualizado: ${date(app.updatedAt)}", style = MaterialTheme.typography.bodySmall)
+            RiskLabel(app.risk.level)
+        }
+    }
+}
+
+@Composable
+private fun Panel(content: @Composable ColumnScope.() -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun RiskLabel(level: Level) {
+    val palette = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val (title, color) = when (level) {
+        Level.LOW -> "○ Risco baixo" to palette.primary
+        Level.MEDIUM -> "◇ Risco médio" to if (dark) Color(0xFFFFD589) else Color(0xFF805000)
+        Level.HIGH -> "△ Risco alto" to if (dark) Color(0xFFFFB597) else Color(0xFF9B3A13)
+        Level.CRITICAL -> "! Risco crítico" to palette.error
+    }
+    Text(title, color = color, fontWeight = FontWeight.Bold)
+}
+
+private fun date(time: Long, timeStyle: Int = DateFormat.SHORT): String = if (time <= 0) "indisponível"
+    else DateFormat.getDateTimeInstance(DateFormat.SHORT, timeStyle).format(Date(time))
+private fun permissionName(name: String) = when (name) {
+    "android.permission.CAMERA" -> "Câmera"
+    "android.permission.RECORD_AUDIO" -> "Microfone"
+    "android.permission.ACCESS_FINE_LOCATION" -> "Localização precisa"
+    "android.permission.ACCESS_COARSE_LOCATION" -> "Localização aproximada"
+    "android.permission.READ_CONTACTS" -> "Ler contatos"
+    "android.permission.POST_NOTIFICATIONS" -> "Notificações"
+    else -> name
+}
+
+private val State.label get() = when (this) {
+    State.ON -> "ativo ou permitido na leitura"
+    State.OFF -> "não ativo ou bloqueado na leitura"
+    State.DECLARED -> "declarado; autorização não confirmada"
+    State.UNKNOWN -> "não foi possível confirmar"
+}
+private val Source.label get() = when (this) {
+    Source.SYSTEM -> "App do sistema"
+    Source.STORE -> "Loja identificada pelo instalador de sistema"
+    Source.REPORTED_STORE -> "Loja informada, sem instalador de sistema reconhecido"
+    Source.LOCAL_FILE -> "Arquivo local ou baixado"
+    Source.OTHER -> "Outro instalador"
+    Source.UNKNOWN -> "Não informada pelo Android"
+}
+private val Signal.description get() = when (this) {
+    Signal.LOCAL_FILE -> "Instalado a partir de um arquivo; confira de onde ele veio."
+    Signal.INSTALLER_OTHER -> "O instalador informado não foi identificado como loja."
+    Signal.INSTALLER_UNKNOWN -> "O Android não informou a origem. Isso também ocorre com instalações legítimas."
+    Signal.INSTALLER_UNVERIFIED_STORE -> "A origem foi informada como loja, mas não foi confirmada pelo instalador identificado."
+    Signal.ACCESSIBILITY -> "Acessibilidade ativa: dependendo do serviço, ele pode ler elementos da tela ou interagir com outros apps."
+    Signal.ADMIN -> "Administração ativa: o app pode ter controle sobre configurações de segurança."
+    Signal.OVERLAY_ON -> "O Android indica modo permitido para sobreposição. Isso não prova que o app sobrepôs alguma tela."
+    Signal.OVERLAY_DECLARED -> "Sobreposição declarada: não foi possível confirmar se está autorizada."
+    Signal.INSTALL_APPS_ON -> "O Android indica modo permitido para instalação de apps. Restrições do aparelho ainda podem impedir a ação."
+    Signal.INSTALL_APPS_DECLARED -> "Instalação de outros apps declarada, mas sem autorização confirmada."
+    Signal.BOOT -> "Pede para receber aviso quando o aparelho liga."
+    Signal.CAMERA_OR_MIC -> "Câmera ou microfone concedidos. Isso não indica que foram usados."
+    Signal.MIXED_NAME -> "O nome mistura alfabetos. Um nome bilíngue também pode ter essa característica."
+    Signal.LOOKALIKE_NAME -> "O nome contém letras que podem ser confundidas com as de outro alfabeto. Confira o pacote e a origem."
+}
+private val Combination.description get() = when (this) {
+    Combination.ACCESSIBILITY_AND_ADMIN -> "Acessibilidade e administração estão ativas ao mesmo tempo."
+    Combination.EXTERNAL_AND_ACCESSIBILITY -> "Acessibilidade ativa sem loja corroborada pelo instalador."
+    Combination.EXTERNAL_AND_ACCESSIBILITY_AND_OVERLAY -> "Sem loja corroborada, com Acessibilidade ativa e modo de sobreposição permitido."
+}
+
+private val State.appOpLabel get() = when (this) {
+    State.ON -> "modo permitido na leitura; confirme nas Configurações"
+    State.OFF -> "modo bloqueado na leitura"
+    else -> label
+}
