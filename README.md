@@ -28,7 +28,7 @@ Em uma ligação suspeita, não é razoável esperar que alguém saiba de cabeç
 | --- | --- |
 | **Apps** | Inventário do perfil atual, ordenado por nível e pontos de atenção, com nome, pacote, origem, instalação e atualização. O resumo informa quantos apps têm prioridade alta ou crítica. |
 | **Detalhes do app** | Pontos por sinal e por combinação, lista de permissões solicitadas com o estado de concessão reportado, acessos especiais e atalhos para revisão nas Configurações. |
-| **Ligação** | Aviso para encerrar a chamada e confirmar pelo canal oficial, atalhos de Acessibilidade e administração do dispositivo, mudanças de permissões observadas e apps instalados nas últimas 24 horas. |
+| **Ligação** | Aviso para encerrar a chamada e confirmar pelo canal oficial, atalhos de Acessibilidade e administração do dispositivo, comparação de acessos com uma leitura feita ao entrar e apps instalados nas últimas 24 horas. |
 | **Ajuda** | Como interpretar os níveis, por que um acesso pode ser legítimo e o que o Argos não consegue confirmar. |
 
 A interface usa Material 3, acompanha o tema do aparelho e combina cor com texto e símbolos para indicar prioridade. Ao voltar das Configurações, o Argos atualiza a leitura. O botão **Atualizar** permite repetir a auditoria manualmente. Se a leitura falhar, os dados anteriores são marcados como desatualizados.
@@ -74,10 +74,12 @@ Acessibilidade isolada, por exemplo, soma 2 pontos e permanece em nível baixo: 
 
 ### Histórico de permissões e privacidade
 
-1. O Argos registra o estado conhecido das permissões de runtime dos apps visíveis durante uma leitura em primeiro plano.
-2. Na leitura seguinte, compara a mesma instalação do pacote, identificada pelo nome do pacote e pela data de instalação. Só registra a transição conhecida de **não concedida** para **concedida** quando o intervalo observado cabe em 24 horas.
+1. O Argos registra o estado conhecido das permissões de runtime, da Acessibilidade e da administração do dispositivo dos apps visíveis durante uma leitura em primeiro plano.
+2. Na leitura seguinte, compara a mesma instalação do pacote, identificada pelo nome do pacote e pela data de instalação. Só registra uma transição de **não concedida** para **concedida**, ou de **inativo** para **ativo**, quando os dois estados são conhecidos e o intervalo observado cabe em 24 horas.
 3. A tela exibe uma janela entre o início da leitura anterior e o fim da atual. Não há evento retroativo na primeira leitura, ao descobrir um app novo ou ao encontrar uma reinstalação. O relógio mostrado não é a hora exata da concessão.
 4. A última leitura e as transições ainda relevantes ficam em preferências privadas no aparelho. Sair da tela durante a coleta cancela a leitura e impede gravar o resultado incompleto. Para remover o histórico, limpe os dados do Argos nas Configurações.
+
+O modo Ligação usa uma leitura inicial nova para mostrar ativações de Acessibilidade e administração observadas enquanto a sessão está aberta. Ao voltar das Configurações, ele compara os estados com essa primeira leitura, separadamente do histórico recente. A referência fica em memória e sobrevive à rotação, mas é descartada ao sair do modo ou encerrar o processo do app. Se a primeira leitura ainda não terminou, o Argos não afirma que houve mudança.
 
 O app não pede `INTERNET`, não usa root e não tem conta, telemetria, backend, upload ou serviço de monitoramento em segundo plano. Os dados do histórico ficam fora do backup e da transferência de dispositivo. Os atalhos só abrem componentes de sistema; se uma tela específica não estiver disponível, o Argos usa uma tela de Configurações mais geral ou orienta a abertura manual.
 
@@ -163,7 +165,7 @@ During a suspicious call, people should not need to remember where every Android
 | --- | --- |
 | **Apps** | An inventory of the current profile, ordered by level and score. It lists the display name, package name, installation source and installation/update dates. The summary counts apps with high or critical priority. |
 | **App details** | Points from individual signals and combinations, requested permissions and reported grants, special-access states, and shortcuts to review them in Settings. |
-| **Suspicious call** | Advice to end the call and verify the request through an official channel, Accessibility and device-admin shortcuts, observed permission changes, and apps installed within the past 24 hours. |
+| **Suspicious call** | Advice to end the call and verify the request through an official channel, Accessibility and device-admin shortcuts, access changes compared with a fresh entry scan, and apps installed within the past 24 hours. |
 | **Help** | How to read the priority levels, why an access can be legitimate, and what Argos cannot confirm. |
 
 The UI uses Material 3, follows the device theme, and combines color with text and symbols to communicate priority. Argos refreshes after returning from Settings; the **Refresh** action runs another audit on demand. A failed refresh marks earlier results as stale. The current app interface is in Brazilian Portuguese.
@@ -209,10 +211,12 @@ Accessibility alone, for example, scores 2 points and remains low priority: scre
 
 ### Permission history and privacy
 
-1. Argos records known runtime-permission states for visible apps during a foreground scan.
-2. On the next scan, Argos compares the same installation, using the package name and installation date. It records a known **not granted → granted** transition only when the observation window fits within 24 hours.
+1. Argos records known runtime-permission, Accessibility, and device-admin states for visible apps during a foreground scan.
+2. On the next scan, Argos compares the same installation, using the package name and installation date. It records a **not granted → granted** or **inactive → active** transition only when both states are known and the observation window fits within 24 hours.
 3. The UI displays a window from the start of the earlier scan to the end of the later one. The first scan, a newly visible app, or a reinstalled package produces no retroactive event. The timestamps do not represent the exact grant time.
 4. Argos keeps the latest reading and relevant observed changes in private preferences on the device. Leaving the app during collection cancels the scan and prevents incomplete results from being saved. Clear Argos app data in Settings to remove the observations.
+
+Suspicious-call mode starts with a fresh scan and uses it to show Accessibility and device-admin activations observed during that session. After returning from Settings, it compares the new states with the first reading, separately from recent history. The baseline stays in memory through rotation and is discarded when the user leaves the mode or the app process stops. Argos reports no session change before the initial reading finishes.
 
 The app does not request `INTERNET` and has no root requirement, accounts, telemetry, backend, uploads, or background monitoring service. Its permission history is excluded from backup and device transfer. Shortcuts open system components only. When a specific screen is unavailable, Argos falls back to a general Settings screen or directs the user to open Settings manually.
 

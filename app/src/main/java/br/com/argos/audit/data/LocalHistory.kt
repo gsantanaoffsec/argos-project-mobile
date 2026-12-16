@@ -9,7 +9,7 @@ import org.json.JSONObject
 class LocalHistory(context: Context) {
     private val prefs = context.getSharedPreferences("permission_observations", Context.MODE_PRIVATE)
 
-    data class Update(val changes: List<GrantChange>, internal val contents: String)
+    data class Update(val changes: List<GrantChange>, val snapshot: GrantSnapshot, internal val contents: String)
 
     fun prepare(apps: List<AuditedApp>, started: Long, completed: Long): Update {
         val stored = runCatching { JSONObject(prefs.getString("history_v2", "{}").orEmpty()) }.getOrDefault(JSONObject())
@@ -27,7 +27,7 @@ class LocalHistory(context: Context) {
         val current = GrantSnapshot(started, apps.associate { app ->
             app.snapshotKey to app.permissions.mapNotNull { permission ->
                 permission.granted?.takeIf { permission.dangerous }?.let { permission.name to it }
-            }.toMap()
+            }.toMap() + observedSpecialAccesses(app.evidence)
         }, completed)
         val updated = mergeGrants(previous, current, changes)
         val changesJson = JSONArray()
@@ -37,7 +37,7 @@ class LocalHistory(context: Context) {
         }
         val data = JSONObject().put("at", started).put("completedAt", completed)
             .put("apps", JSONObject(current.apps)).put("changes", changesJson)
-        return Update(updated, data.toString())
+        return Update(updated, current, data.toString())
     }
 
     fun save(update: Update) {

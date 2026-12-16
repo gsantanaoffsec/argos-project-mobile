@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.repeatOnLifecycle
 import br.com.argos.audit.data.AndroidAudit
 import br.com.argos.audit.data.LocalHistory
@@ -52,11 +53,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val audit = AndroidAudit(this)
         val history = LocalHistory(applicationContext)
+        val callReview = ViewModelProvider(this)[CallReviewViewModel::class.java]
         setContent {
             val dark = isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF9FDBCA))
                 else lightColorScheme(primary = Color(0xFF146858))) {
-                Argos(lifecycle, refresh, { refresh++ }) {
+                Argos(lifecycle, callReview, refresh, { refresh++ }) {
                     val (apps, update) = withContext(Dispatchers.IO) {
                         scanLock.withLock {
                             val started = System.currentTimeMillis()
@@ -67,7 +69,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (lifecycle.currentState != Lifecycle.State.RESUMED) throw CancellationException()
                     history.save(update)
-                    Scan(apps, update.changes)
+                    Scan(apps, update.changes, update.snapshot)
                 }
             }
         }
@@ -75,14 +77,20 @@ class MainActivity : ComponentActivity() {
 
 }
 
-private data class Scan(val apps: List<AuditedApp>, val grants: List<GrantChange>)
+private data class Scan(val apps: List<AuditedApp>, val grants: List<GrantChange>, val snapshot: GrantSnapshot)
 private enum class Screen(val title: String, val symbol: String) {
     APPS("Apps", "▤"), CALL("Ligação", "!"), HELP("Ajuda", "?")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, scan: suspend () -> Scan) {
+private fun Argos(
+    lifecycle: Lifecycle,
+    callReview: CallReviewViewModel,
+    refresh: Int,
+    refreshNow: () -> Unit,
+    scan: suspend () -> Scan,
+) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf(Screen.APPS) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -96,13 +104,23 @@ private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, sc
             scope.launch { snackbar.showSnackbar("Atalho indisponível. Abra as Configurações do aparelho.") }
         }
     }
-    LaunchedEffect(lifecycle, refresh) {
+    val session = callReview.session
+    val navigate: (Screen) -> Unit = { destination ->
+        if (destination == Screen.CALL) callReview.start() else callReview.stop()
+        page = destination
+    }
+    LaunchedEffect(Unit) {
+        if (page == Screen.CALL) callReview.start()
+    }
+    LaunchedEffect(lifecycle, refresh, session?.id) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             loading = true
             failed = false
             try {
-                result = scan()
-                if (selected != null && result?.apps?.none { it.id == selected } == true) selected = null
+                val reading = scan()
+                result = reading
+                callReview.accept(session?.id, reading.snapshot)
+                if (selected != null && reading.apps.none { it.id == selected }) selected = null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -113,7 +131,7 @@ private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, sc
         }
     }
     BackHandler(enabled = selected != null || page != Screen.APPS) {
-        if (selected != null) selected = null else page = Screen.APPS
+        if (selected != null) selected = null else navigate(Screen.APPS)
     }
     val data = result
     val app = data?.apps?.find { it.id == selected }
@@ -129,7 +147,7 @@ private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, sc
         bottomBar = {
             if (selected == null) NavigationBar {
                 Screen.entries.forEach { screen ->
-                    NavigationBarItem(selected = page == screen, onClick = { page = screen },
+                    NavigationBarItem(selected = page == screen, onClick = { navigate(screen) },
                         icon = { Text(screen.symbol, fontWeight = FontWeight.Bold) }, label = { Text(screen.title) })
                 }
             }
@@ -143,7 +161,7 @@ private fun Argos(lifecycle: Lifecycle, refresh: Int, refreshNow: () -> Unit, sc
             when {
                 app != null -> Detail(app, open)
                 page == Screen.HELP -> Help()
-                page == Screen.CALL -> CallMode(data, { selected = it }, open)
+                page == Screen.CALL -> CallMode(data, session?.review, failed, { selected = it }, open)
                 data != null -> Dashboard(data, { selected = it })
                 loading -> Text("Lendo os apps deste perfil…", Modifier.padding(20.dp))
             }
@@ -179,13 +197,18 @@ private fun Dashboard(scan: Scan, select: (String) -> Unit) {
 }
 
 @Composable
-private fun CallMode(scan: Scan?, select: (String) -> Unit, open: (List<Intent>) -> Unit) {
+private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: (String) -> Unit, open: (List<Intent>) -> Unit) {
     val now = System.currentTimeMillis()
     val apps = scan?.apps.orEmpty()
     val recent = apps.filter { isRecent(it.installedAt, now) }
         .sortedWith(compareBy<AuditedApp> { it.evidence.source == Source.SYSTEM }.thenByDescending { it.installedAt })
     val byKey = apps.associateBy { it.snapshotKey }
-    val changes = scan?.grants.orEmpty().filter { isRecent(it.after, now) }
+    val sessionChanges = review?.changes.orEmpty()
+    val shownInSession = sessionChanges.mapTo(hashSetOf()) { it.app to it.permission }
+    val changes = scan?.let { reading -> reading.grants.filter {
+        reading.snapshot.isActive(it) && isRecent(it.after, now) && (it.app to it.permission) !in shownInSession
+    } }.orEmpty()
+    val settingsReady = review?.baseline != null
     Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Heading("Ligação suspeita")
@@ -197,10 +220,13 @@ private fun CallMode(scan: Scan?, select: (String) -> Unit, open: (List<Intent>)
         item {
             Panel {
                 Heading("Revise os acessos nas Configurações")
-                OutlinedButton(onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
+                if (!settingsReady) Text(if (failed) "Toque em Atualizar para refazer a leitura inicial."
+                    else "Aguarde a leitura inicial para usar os atalhos e comparar o que mudou.")
+                OutlinedButton(enabled = settingsReady,
+                    onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
                     Text("Acessibilidade")
                 }
-                OutlinedButton(onClick = { open(listOf(
+                OutlinedButton(enabled = settingsReady, onClick = { open(listOf(
                     Intent("android.settings.DEVICE_ADMIN_SETTINGS"),
                     Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"),
                     Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS),
@@ -209,21 +235,45 @@ private fun CallMode(scan: Scan?, select: (String) -> Unit, open: (List<Intent>)
             }
         }
         item {
-            Heading("Mudanças de permissões observadas")
-            Text("O Argos compara duas auditorias. Não vê a hora exata da concessão nem o histórico anterior à primeira leitura.")
+            Heading("Acessos ativados desde que você abriu esta tela")
+            Text(when {
+                review?.baseline == null && failed -> "Leitura inicial indisponível. Toque em Atualizar para tentar de novo."
+                review?.baseline == null -> "Fazendo a leitura inicial. Mudanças anteriores a ela não entram na comparação."
+                sessionChanges.isEmpty() -> "Nenhuma ativação de Acessibilidade ou administração foi confirmada desde a leitura inicial."
+                else -> "A comparação começa na primeira leitura desta sessão. O Argos não vê o momento exato da ativação."
+            })
         }
-        if (scan != null && changes.isEmpty()) item { Text("Nenhuma mudança recente foi confirmada nas leituras feitas pelo Argos.") }
+        items(sessionChanges, key = { "session:${it.app}:${it.permission}" }) { change ->
+            byKey[change.app]?.let { GrantCard(it, change, select) }
+        }
+        item {
+            Heading("Mudanças de permissões observadas")
+            Text("Histórico recente de permissões e acessos especiais ainda ativos, sem repetir os itens acima.")
+        }
+        if (scan != null && changes.isEmpty()) item { Text("Nenhuma outra mudança recente foi confirmada nas leituras feitas pelo Argos.") }
         items(changes, key = { "grant:${it.app}:${it.permission}" }) { change ->
-            val app = byKey[change.app]
-            if (app != null) Panel {
-                Text("${app.name} · ${permissionName(change.permission)}", fontWeight = FontWeight.Bold)
-                Text("Passou a constar como concedida entre ${date(change.after, DateFormat.MEDIUM)} e ${date(change.observedAt, DateFormat.MEDIUM)}.")
-                TextButton(onClick = { select(app.id) }) { Text("Ver app") }
-            }
+            byKey[change.app]?.let { GrantCard(it, change, select) }
         }
         item { Heading("Instalados nas últimas 24 horas") }
         if (scan != null && recent.isEmpty()) item { Text("Nenhuma instalação recente foi encontrada neste perfil.") }
         items(recent, key = { it.id }) { AppCard(it, select) }
+    }
+}
+
+@Composable
+private fun GrantCard(app: AuditedApp, change: GrantChange, select: (String) -> Unit) {
+    val special = when (SpecialAccess.fromKey(change.permission)) {
+        SpecialAccess.ACCESSIBILITY -> "Acessibilidade"
+        SpecialAccess.DEVICE_ADMIN -> "Administrador do dispositivo"
+        null -> null
+    }
+    val from = date(change.after, DateFormat.MEDIUM)
+    val to = date(change.observedAt, DateFormat.MEDIUM)
+    Panel {
+        Text("${app.name} · ${special ?: permissionName(change.permission)}", fontWeight = FontWeight.Bold)
+        Text(if (special != null) "Passou a constar como ativo entre $from e $to."
+            else "Passou a constar como concedida entre $from e $to.")
+        TextButton(onClick = { select(app.id) }) { Text("Ver app") }
     }
 }
 
