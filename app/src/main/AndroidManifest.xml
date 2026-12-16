@@ -3,7 +3,7 @@
     <!-- The local audit needs to find packages that have no launcher or known intent. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <application android:label="@string/app_name" android:icon="@drawable/argos_icon"
+    <application android:label="@string/app_name" android:icon="@mipmap/argos"
         android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/no_audit_transfer"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">

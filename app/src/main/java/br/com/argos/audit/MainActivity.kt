@@ -11,7 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,7 +20,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -55,9 +55,7 @@ class MainActivity : ComponentActivity() {
         val history = LocalHistory(applicationContext)
         val callReview = ViewModelProvider(this)[CallReviewViewModel::class.java]
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF9FDBCA))
-                else lightColorScheme(primary = Color(0xFF146858))) {
+            ArgosTheme {
                 Argos(lifecycle, callReview, refresh, { refresh++ }) {
                     val (apps, update) = withContext(Dispatchers.IO) {
                         scanLock.withLock {
@@ -78,8 +76,8 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class Scan(val apps: List<AuditedApp>, val grants: List<GrantChange>, val snapshot: GrantSnapshot)
-private enum class Screen(val title: String, val symbol: String) {
-    APPS("Apps", "▤"), CALL("Ligação", "!"), HELP("Ajuda", "?")
+private enum class Screen(val title: String, val symbol: Int) {
+    APPS("Apps", R.drawable.ic_grid), CALL("Ligação", R.drawable.ic_phone), HELP("Ajuda", R.drawable.ic_help)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,19 +134,29 @@ private fun Argos(
     val data = result
     val app = data?.apps?.find { it.id == selected }
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { if (app == null) SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(if (selected != null) "Detalhes do app" else "Argos") },
-                navigationIcon = { if (selected != null) TextButton(onClick = { selected = null }) { Text("Voltar") } },
-                actions = { TextButton(onClick = refreshNow, enabled = !loading) { Text("Atualizar") } },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Icon(painterResource(R.drawable.argos_icon), null, Modifier.size(32.dp))
+                        Text("Argos", style = MaterialTheme.typography.titleLarge)
+                    }
+                },
+                actions = {
+                    TextButton(onClick = refreshNow, enabled = !loading) {
+                        Icon(painterResource(R.drawable.ic_refresh), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Atualizar")
+                    }
+                },
             )
         },
         bottomBar = {
-            if (selected == null) NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Screen.entries.forEach { screen ->
                     NavigationBarItem(selected = page == screen, onClick = { navigate(screen) },
-                        icon = { Text(screen.symbol, fontWeight = FontWeight.Bold) }, label = { Text(screen.title) })
+                        icon = { Icon(painterResource(screen.symbol), null) }, label = { Text(screen.title) })
                 }
             }
         },
@@ -159,12 +167,25 @@ private fun Argos(
                 else "Dados desatualizados. Toque em Atualizar para tentar novamente.",
                 Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             when {
-                app != null -> Detail(app, open)
                 page == Screen.HELP -> Help()
                 page == Screen.CALL -> CallMode(data, session?.review, failed, { selected = it }, open)
                 data != null -> Dashboard(data, { selected = it })
                 loading -> Text("Lendo os apps deste perfil…", Modifier.padding(20.dp))
             }
+        }
+    }
+    if (app != null) {
+        ModalBottomSheet(onDismissRequest = { selected = null }, containerColor = MaterialTheme.colorScheme.surface,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Heading("Detalhes do app")
+                TextButton(onClick = { selected = null }) { Text("Voltar") }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) Text("Dados desatualizados. Volte e toque em Atualizar.", Modifier.padding(16.dp))
+            SnackbarHost(snackbar)
+            Detail(app, open)
         }
     }
 }
@@ -180,15 +201,21 @@ private fun openSystemSettings(context: Context, intent: Intent): Boolean = runC
 
 @Composable
 private fun Dashboard(scan: Scan, select: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Panel {
-                Heading("Auditoria de permissões")
-                val priority = scan.apps.count { it.risk.level >= Level.HIGH }
-                Text("$priority de ${scan.apps.size} apps com prioridade alta ou crítica")
-                scan.apps.firstOrNull()?.let { RiskLabel(it.risk.level) }
-                Text("O Argos destaca o que vale revisar. Não detecta malware nem atesta que um app é seguro.")
+            val priority = scan.apps.count { it.risk.level >= Level.HIGH }
+            Caption("Auditoria de permissões")
+            Text(when {
+                scan.apps.isEmpty() -> "Sem apps para exibir"
+                priority == 0 -> "Nenhum app com prioridade alta ou crítica"
+                priority == 1 -> "1 app para revisar primeiro"
+                else -> "$priority apps para revisar primeiro"
+            }, Modifier.padding(vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            if (scan.apps.isNotEmpty()) {
+                if (priority > 0) Text("Prioridade alta ou crítica. Isso não significa que há fraude.")
+                Caption("${scan.apps.size} apps · Leitura local em ${date(scan.snapshot.completedAt)}")
             }
+            Spacer(Modifier.height(16.dp))
         }
         item { Heading("Apps deste perfil") }
         if (scan.apps.isEmpty()) item { Text("Nenhum outro app visível neste perfil.") }
@@ -196,6 +223,7 @@ private fun Dashboard(scan: Scan, select: (String) -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: (String) -> Unit, open: (List<Intent>) -> Unit) {
     val now = System.currentTimeMillis()
@@ -209,29 +237,34 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
         reading.snapshot.isActive(it) && isRecent(it.after, now) && (it.app to it.permission) !in shownInSession
     } }.orEmpty()
     val settingsReady = review?.baseline != null
-    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Heading("Ligação suspeita")
-            Text("Ninguém legítimo pede para instalar APK por telefone.", fontWeight = FontWeight.Bold)
-            Text("Encerre a ligação e confirme pelo canal oficial da empresa.")
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item {
+            Caption("Ligação suspeita")
+            Text("Encerre a ligação.", Modifier.padding(vertical = 6.dp).semantics { heading() },
+                style = MaterialTheme.typography.headlineLarge)
+            Text("Confirme o pedido pelo canal oficial da empresa.")
         }
-    }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        stickyHeader {
+            Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+                Text("Ninguém legítimo pede para instalar APK por telefone.", Modifier.padding(vertical = 6.dp),
+                    fontWeight = FontWeight.Bold)
+            }
+        }
         item {
             Panel {
                 Heading("Revise os acessos nas Configurações")
                 if (!settingsReady) Text(if (failed) "Toque em Atualizar para refazer a leitura inicial."
                     else "Aguarde a leitura inicial para usar os atalhos e comparar o que mudou.")
-                OutlinedButton(enabled = settingsReady,
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = settingsReady,
                     onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
                     Text("Acessibilidade")
                 }
-                OutlinedButton(enabled = settingsReady, onClick = { open(listOf(
+                OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = settingsReady, onClick = { open(listOf(
                     Intent("android.settings.DEVICE_ADMIN_SETTINGS"),
                     Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"),
                     Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS),
                 )) }) { Text("Administradores do dispositivo") }
-                Text("Se o aparelho abrir Segurança, busque por “Apps de administração do dispositivo”.")
+                Caption("Se o aparelho abrir Segurança, busque por “Apps de administração do dispositivo”.")
             }
         }
         item {
@@ -280,17 +313,18 @@ private fun GrantCard(app: AuditedApp, change: GrantChange, select: (String) -> 
 @Composable
 private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
     val packageUri = Uri.fromParts("package", app.id, null)
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Panel {
-                Heading(app.name)
-                Text(app.id)
+                Text(app.name, style = MaterialTheme.typography.titleLarge)
+                Caption(app.id)
                 RiskLabel(app.risk.level)
                 Text("${app.risk.score} pontos de atenção. Isso não é um diagnóstico.")
                 Text("Origem: ${app.evidence.source.label}${app.installer?.let { " ($it)" }.orEmpty()}")
                 Text("Instalado em: ${date(app.installedAt)}")
                 Text("Última atualização: ${date(app.updatedAt)}")
-                Button(onClick = { open(listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri), Intent(Settings.ACTION_SETTINGS))) }) {
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                    onClick = { open(listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri), Intent(Settings.ACTION_SETTINGS))) }) {
                     Text("Abrir configurações do app")
                 }
             }
@@ -299,8 +333,12 @@ private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
             Panel {
                 Heading("O que explica a nota")
                 if (app.risk.signals.isEmpty()) Text("Nenhum dos sinais avaliados foi observado. Isso não garante segurança.")
-                app.risk.signals.forEach { Text("+${it.points} · ${it.description}") }
-                app.risk.combinations.forEach { Text("+${it.points} · ${it.description}", fontWeight = FontWeight.Bold) }
+                app.risk.signals.forEach { ScoreLine(it.points, it.description) }
+                if (app.risk.combinations.isNotEmpty()) {
+                    HorizontalDivider()
+                    Heading("Pontos pela combinação")
+                    app.risk.combinations.forEach { ScoreLine(it.points, it.description) }
+                }
             }
         }
         item {
@@ -321,6 +359,7 @@ private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
             }
         }
         item {
+            if (app.permissions.isEmpty()) Caption("Nenhuma permissão listada pelo Android.")
             Heading("Permissões solicitadas (${app.permissions.size})")
             Text("Concedida é a marca registrada pelo Android; ela não comprova uso e não substitui a checagem de acessos especiais.")
         }
@@ -333,8 +372,24 @@ private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
 
 @Composable
 private fun Help() {
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Panel { Heading("Como ler o risco"); Text("Baixo: poucos sinais. Médio: vale conferir. Alto e crítico: certas combinações merecem atenção prioritária. O Argos não declara que um app é malicioso.") } }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("Como ler o risco", style = MaterialTheme.typography.headlineLarge)
+            Text("O nível indica o que revisar primeiro. Não é um diagnóstico de fraude.")
+        }
+        item {
+            Panel {
+                Level.entries.forEach { level ->
+                    RiskLabel(level)
+                    Text(when (level) {
+                        Level.LOW -> "Poucos sinais. Isso não garante que o app é seguro."
+                        Level.MEDIUM -> "Confira se os acessos fazem sentido para a função do app."
+                        Level.HIGH -> "Revise os acessos e a origem do app com prioridade."
+                        Level.CRITICAL -> "Revise agora. Se alguém estiver orientando você por telefone, desligue."
+                    })
+                }
+            }
+        }
         item { Panel { Heading("Um acesso pode ser legítimo"); Text("Leitores de tela usam Acessibilidade. Apps de trabalho podem usar administração do dispositivo. Antes de revogar, confira se você reconhece o app e precisa daquele acesso.") } }
         item { Panel { Heading("O que o Argos não vê"); Text("Uma permissão concedida não revela se ela foi usada. Certos acessos só podem ser confirmados nas Configurações. As telas e os dados disponíveis podem variar por Android, fabricante e perfil.") } }
         item { Panel { Heading("Privacidade"); Text("A auditoria ocorre somente em primeiro plano. O Argos não usa Internet. As leituras de permissões recentes ficam neste aparelho; você pode apagá-las limpando os dados do app.") } }
@@ -343,20 +398,26 @@ private fun Help() {
 
 @Composable
 private fun AppCard(app: AuditedApp, select: (String) -> Unit) {
-    OutlinedCard(onClick = { select(app.id) }, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(app.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(app.id, style = MaterialTheme.typography.bodySmall)
-            Text("Instalado: ${date(app.installedAt)} · ${app.evidence.source.label}")
-            Text("Atualizado: ${date(app.updatedAt)}", style = MaterialTheme.typography.bodySmall)
-            RiskLabel(app.risk.level)
+    Surface(onClick = { select(app.id) }, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(app.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                RiskLabel(app.risk.level)
+            }
+            Caption(app.id)
+            Text(app.evidence.source.label, style = MaterialTheme.typography.bodyMedium)
+            Caption("Instalado: ${date(app.installedAt)}")
+            Caption("Atualizado: ${date(app.updatedAt)}")
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
         }
     }
 }
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
@@ -364,19 +425,6 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun Heading(text: String) {
     Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-}
-
-@Composable
-private fun RiskLabel(level: Level) {
-    val palette = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
-    val (title, color) = when (level) {
-        Level.LOW -> "○ Risco baixo" to palette.primary
-        Level.MEDIUM -> "◇ Risco médio" to if (dark) Color(0xFFFFD589) else Color(0xFF805000)
-        Level.HIGH -> "△ Risco alto" to if (dark) Color(0xFFFFB597) else Color(0xFF9B3A13)
-        Level.CRITICAL -> "! Risco crítico" to palette.error
-    }
-    Text(title, color = color, fontWeight = FontWeight.Bold)
 }
 
 private fun date(time: Long, timeStyle: Int = DateFormat.SHORT): String = if (time <= 0) "indisponível"
