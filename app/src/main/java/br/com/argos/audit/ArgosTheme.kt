@@ -1,11 +1,16 @@
 package br.com.argos.audit
 
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -48,17 +53,47 @@ fun ArgosTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
+fun AuditLogo(loading: Boolean) {
+    val gaze = if (loading) {
+        rememberInfiniteTransition(label = "Leitura local").animateFloat(
+            initialValue = 0f, targetValue = 0f,
+            animationSpec = infiniteRepeatable(keyframes {
+                durationMillis = 1400
+                -1f at 320 using FastOutSlowInEasing
+                1f at 930 using FastOutSlowInEasing
+            }), label = "Pupila",
+        )
+    } else null
+    val pupil = when {
+        !loading -> MaterialTheme.colorScheme.onSurface
+        isSystemInDarkTheme() -> Color(0xFF51E69D)
+        else -> Color(0xFF00834B)
+    }
+    Box(Modifier.size(38.dp)) {
+        Icon(painterResource(R.drawable.argos_frame), if (loading) "Leitura local em andamento" else null,
+            Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            val unit = size.width / 48f
+            drawCircle(pupil, 5f * unit, center + Offset((gaze?.value ?: 0f) * 5f * unit, 0f))
+        }
+    }
+}
+
+@Composable
 fun RiskLabel(level: Level) {
     val dark = isSystemInDarkTheme()
-    val (title, color) = when (level) {
-        Level.LOW -> "○  Baixo" to if (dark) Color(0xFFB9C5D4) else Color(0xFF475569)
-        Level.MEDIUM -> "◇  Médio" to if (dark) Color(0xFFF5CD72) else Color(0xFF855400)
-        Level.HIGH -> "△  Alto" to if (dark) Color(0xFFFFA875) else Color(0xFFA13B00)
-        Level.CRITICAL -> "!  Crítico" to if (dark) Color(0xFFFF999F) else Color(0xFFAE202A)
+    val (title, icon, color) = when (level) {
+        Level.LOW -> Triple("Baixo", R.drawable.ic_low, if (dark) Color(0xFFB9C5D4) else Color(0xFF475569))
+        Level.MEDIUM -> Triple("Médio", R.drawable.ic_medium, if (dark) Color(0xFFF5CD72) else Color(0xFF855400))
+        Level.HIGH -> Triple("Alto", R.drawable.ic_high, if (dark) Color(0xFFFFA875) else Color(0xFFA13B00))
+        Level.CRITICAL -> Triple("Crítico", R.drawable.ic_critical, if (dark) Color(0xFFFF999F) else Color(0xFFAE202A))
     }
-    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-        Text(title, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), color = color,
-            style = type.bodySmall, fontWeight = FontWeight.Bold)
+    Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = if (dark) 0.10f else 0.06f)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(painterResource(icon), null, tint = color)
+            Text(title, color = color, style = type.bodySmall, fontWeight = FontWeight.Bold)
+        }
     }
 }
 

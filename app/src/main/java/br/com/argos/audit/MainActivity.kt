@@ -140,7 +140,7 @@ private fun Argos(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Icon(painterResource(R.drawable.argos_icon), null, Modifier.size(32.dp))
+                        AuditLogo(loading)
                         Text("Argos", style = MaterialTheme.typography.titleLarge)
                     }
                 },
@@ -238,14 +238,14 @@ private fun Dashboard(scan: Scan, select: (String) -> Unit) {
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int, expanded: Boolean, toggle: () -> Unit) {
+private fun SectionHeader(title: String, count: Int?, expanded: Boolean, toggle: () -> Unit) {
     Surface(onClick = toggle, modifier = Modifier.fillMaxWidth().semantics {
         stateDescription = if (expanded) "Expandido" else "Recolhido"
     }) {
         Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            Caption(count.toString())
+            if (count != null) Caption(count.toString())
             Text(if (expanded) "−" else "+", style = MaterialTheme.typography.titleLarge)
         }
     }
@@ -277,7 +277,10 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
         reading.snapshot.isActive(it) && isRecent(it.after, now) && (it.app to it.permission) !in shownInSession
     } }.orEmpty()
     val settingsReady = review?.baseline != null
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var showSession by rememberSaveable { mutableStateOf(true) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var showRecent by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Caption("Ligação suspeita")
             Text("Encerre a ligação.", Modifier.padding(vertical = 6.dp).semantics { heading() },
@@ -308,28 +311,44 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
             }
         }
         item {
-            Heading("Acessos ativados desde que você abriu esta tela")
-            Text(when {
-                review?.baseline == null && failed -> "Leitura inicial indisponível. Toque em Atualizar para tentar de novo."
-                review?.baseline == null -> "Fazendo a leitura inicial. Mudanças anteriores a ela não entram na comparação."
-                sessionChanges.isEmpty() -> "Nenhuma ativação de Acessibilidade ou administração foi confirmada desde a leitura inicial."
-                else -> "A comparação começa na primeira leitura desta sessão. O Argos não vê o momento exato da ativação."
-            })
+            SectionHeader("Nesta sessão", if (settingsReady) sessionChanges.size else null, showSession) {
+                showSession = !showSession
+            }
         }
-        items(sessionChanges, key = { "session:${it.app}:${it.permission}" }) { change ->
-            byKey[change.app]?.let { GrantCard(it, change, select) }
+        if (showSession) {
+            item {
+                Caption(when {
+                    failed -> "Falha na leitura. Toque em Atualizar para tentar de novo."
+                    !settingsReady -> "Fazendo a leitura inicial…"
+                    sessionChanges.isEmpty() -> "Nenhuma ativação de Acessibilidade ou administração foi confirmada desde a leitura inicial."
+                    else -> "Acessos ativados desde a primeira leitura. O horário exato não é conhecido."
+                })
+            }
+            items(sessionChanges, key = { "session:${it.app}:${it.permission}" }) { change ->
+                byKey[change.app]?.let { GrantCard(it, change, select) }
+            }
         }
-        item {
-            Heading("Mudanças de permissões observadas")
-            Text("Histórico recente de permissões e acessos especiais ainda ativos, sem repetir os itens acima.")
+        if (scan != null) {
+            item {
+                SectionHeader("Outras mudanças recentes", changes.size, showHistory) { showHistory = !showHistory }
+            }
+            if (showHistory) {
+                item {
+                    Caption(if (changes.isEmpty()) "Nenhuma outra mudança recente foi confirmada."
+                        else "Permissões e acessos ainda ativos, sem repetir os itens da sessão.")
+                }
+                items(changes, key = { "grant:${it.app}:${it.permission}" }) { change ->
+                    byKey[change.app]?.let { GrantCard(it, change, select) }
+                }
+            }
+            item {
+                SectionHeader("Instalados nas últimas 24 horas", recent.size, showRecent) { showRecent = !showRecent }
+            }
+            if (showRecent) {
+                if (recent.isEmpty()) item { Caption("Nenhuma instalação recente neste perfil.") }
+                items(recent, key = { it.id }) { CompactAppCard(it, select) }
+            }
         }
-        if (scan != null && changes.isEmpty()) item { Text("Nenhuma outra mudança recente foi confirmada nas leituras feitas pelo Argos.") }
-        items(changes, key = { "grant:${it.app}:${it.permission}" }) { change ->
-            byKey[change.app]?.let { GrantCard(it, change, select) }
-        }
-        item { Heading("Instalados nas últimas 24 horas") }
-        if (scan != null && recent.isEmpty()) item { Text("Nenhuma instalação recente foi encontrada neste perfil.") }
-        items(recent, key = { it.id }) { AppCard(it, select) }
     }
 }
 
@@ -412,48 +431,41 @@ private fun Detail(app: AuditedApp, open: (List<Intent>) -> Unit) {
 
 @Composable
 private fun Help() {
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text("Como ler o risco", style = MaterialTheme.typography.headlineLarge)
-            Text("O nível indica o que revisar primeiro. Não é um diagnóstico de fraude.")
+            Text("Por onde começar?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+            Text("Em Apps, toque num cartão para ver o que revisar. O nível indica prioridade, não confirma fraude.",
+                Modifier.padding(vertical = 12.dp))
         }
-        item {
-            Panel {
-                Level.entries.forEach { level ->
-                    RiskLabel(level)
-                    Text(when (level) {
-                        Level.LOW -> "Poucos sinais. Isso não garante que o app é seguro."
-                        Level.MEDIUM -> "Confira se os acessos fazem sentido para a função do app."
-                        Level.HIGH -> "Revise os acessos e a origem do app com prioridade."
-                        Level.CRITICAL -> "Revise agora. Se alguém estiver orientando você por telefone, desligue."
-                    })
+        items(helpTopics, key = { it.first }) { (title, answer) ->
+            val open = expanded == title
+            SectionHeader(title, null, open) { expanded = if (open) null else title }
+            if (open) {
+                Panel {
+                    if (answer != null) Text(answer) else Level.entries.reversed().forEach { level ->
+                        RiskLabel(level)
+                        Text(when (level) {
+                            Level.CRITICAL -> "Revise agora. Se alguém estiver orientando você por telefone, desligue."
+                            Level.HIGH -> "Confira primeiro a origem do app e os acessos ativos."
+                            Level.MEDIUM -> "Confira se as permissões fazem sentido para a função do app."
+                            Level.LOW -> "Poucos sinais. Isso não garante que o app é seguro."
+                        })
+                    }
                 }
             }
-        }
-        item { Panel { Heading("Um acesso pode ser legítimo"); Text("Leitores de tela usam Acessibilidade. Apps de trabalho podem usar administração do dispositivo. Antes de revogar, confira se você reconhece o app e precisa daquele acesso.") } }
-        item { Panel { Heading("O que o Argos não vê"); Text("Uma permissão concedida não revela se ela foi usada. Certos acessos só podem ser confirmados nas Configurações. As telas e os dados disponíveis podem variar por Android, fabricante e perfil.") } }
-        item { Panel { Heading("Privacidade"); Text("A auditoria ocorre somente em primeiro plano. O Argos não usa Internet. As leituras de permissões recentes ficam neste aparelho; você pode apagá-las limpando os dados do app.") } }
-    }
-}
-
-@Composable
-private fun AppCard(app: AuditedApp, select: (String) -> Unit) {
-    Surface(onClick = { select(app.id) }, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(app.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                RiskLabel(app.risk.level)
-            }
-            Caption(app.id)
-            Text(app.evidence.source.label, style = MaterialTheme.typography.bodyMedium)
-            Caption("Instalado: ${date(app.installedAt)}")
-            Caption("Atualizado: ${date(app.updatedAt)}")
-            Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
         }
     }
 }
+
+private val helpTopics = listOf(
+    "Recebi uma ligação suspeita" to "Desligue e não instale nada. Confirme pelo canal oficial da empresa. Se já instalou algo, abra a aba Ligação.",
+    "Como ler o risco" to null,
+    "Por que um app pede acesso?" to "Leitores de tela usam Acessibilidade. Apps de trabalho podem precisar de administração. Antes de revogar, veja se reconhece o app e precisa da função.",
+    "O que o Argos não vê?" to "Uma permissão concedida não prova uso. Alguns acessos só podem ser confirmados nas Configurações e variam conforme o aparelho.",
+    "Como funciona a leitura?" to "O olho verde indica uma leitura local em andamento. O Argos não usa internet nem monitora em segundo plano. Para apagar o histórico, limpe os dados do Argos nas Configurações.",
+)
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
