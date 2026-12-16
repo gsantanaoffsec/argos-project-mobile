@@ -26,7 +26,7 @@ Em uma ligação suspeita, não é razoável esperar que alguém saiba de cabeç
 
 | Tela | O que mostra |
 | --- | --- |
-| **Apps** | Inventário do perfil atual, ordenado por nível e pontos de atenção, com nome, pacote, origem, instalação e atualização. O resumo informa quantos apps têm prioridade alta ou crítica. |
+| **Apps** | Prioridade alta ou crítica no topo, seguida de seções recolhíveis para apps instalados e componentes do sistema. Cada cartão mostra nome e risco. Toque para ver pacote, origem, datas e ações. |
 | **Detalhes do app** | Pontos por sinal e por combinação, lista de permissões solicitadas com o estado de concessão reportado, acessos especiais e atalhos para revisão nas Configurações. |
 | **Ligação** | Aviso para encerrar a chamada e confirmar pelo canal oficial, atalhos de Acessibilidade e administração do dispositivo, comparação de acessos com uma leitura feita ao entrar e apps instalados nas últimas 24 horas. |
 | **Ajuda** | Como interpretar os níveis, por que um acesso pode ser legítimo e o que o Argos não consegue confirmar. |
@@ -163,7 +163,7 @@ During a suspicious call, people should not need to remember where every Android
 
 | Screen | What it shows |
 | --- | --- |
-| **Apps** | An inventory of the current profile, ordered by level and score. It lists the display name, package name, installation source and installation/update dates. The summary counts apps with high or critical priority. |
+| **Apps** | High and critical priorities appear first, followed by collapsible sections for installed apps and system components. Each card shows the name and risk level. Tap for package name, source, dates and actions. |
 | **App details** | Points from individual signals and combinations, requested permissions and reported grants, special-access states, and shortcuts to review them in Settings. |
 | **Suspicious call** | Advice to end the call and verify the request through an official channel, Accessibility and device-admin shortcuts, access changes compared with a fresh entry scan, and apps installed within the past 24 hours. |
 | **Help** | How to read the priority levels, why an access can be legitimate, and what Argos cannot confirm. |

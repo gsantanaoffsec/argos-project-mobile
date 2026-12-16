@@ -70,6 +70,7 @@ class AndroidAudit(context: Context) {
                     },
                     name = nameFlag(name),
                 ),
+                isSystem = info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
             )
         }.sortedWith(compareByDescending<AuditedApp> { it.risk.level }.thenByDescending { it.risk.score }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })

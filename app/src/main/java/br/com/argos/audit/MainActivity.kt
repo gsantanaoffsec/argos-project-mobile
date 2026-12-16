@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -201,25 +202,64 @@ private fun openSystemSettings(context: Context, intent: Intent): Boolean = runC
 
 @Composable
 private fun Dashboard(scan: Scan, select: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val (priority, others) = remember(scan) { scan.apps.partition { it.risk.level >= Level.HIGH } }
+    val (system, installed) = remember(others) { others.partition { it.isSystem } }
+    var showInstalled by rememberSaveable { mutableStateOf(true) }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            val priority = scan.apps.count { it.risk.level >= Level.HIGH }
             Caption("Auditoria de permissões")
             Text(when {
                 scan.apps.isEmpty() -> "Sem apps para exibir"
-                priority == 0 -> "Nenhum app com prioridade alta ou crítica"
-                priority == 1 -> "1 app para revisar primeiro"
-                else -> "$priority apps para revisar primeiro"
+                priority.isEmpty() -> "Nenhum app com prioridade alta ou crítica"
+                priority.size == 1 -> "1 app para revisar primeiro"
+                else -> "${priority.size} apps para revisar primeiro"
             }, Modifier.padding(vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             if (scan.apps.isNotEmpty()) {
-                if (priority > 0) Text("Prioridade alta ou crítica. Isso não significa que há fraude.")
+                if (priority.isNotEmpty()) Text("Prioridade alta ou crítica. Isso não significa que há fraude.")
                 Caption("${scan.apps.size} apps · Leitura local em ${date(scan.snapshot.completedAt)}")
             }
             Spacer(Modifier.height(16.dp))
         }
-        item { Heading("Apps deste perfil") }
         if (scan.apps.isEmpty()) item { Text("Nenhum outro app visível neste perfil.") }
-        items(scan.apps, key = { it.id }) { AppCard(it, select) }
+        if (priority.isNotEmpty()) {
+            item { Heading("Revisar primeiro") }
+            items(priority, key = { it.id }) { CompactAppCard(it, select) }
+        }
+        if (installed.isNotEmpty()) {
+            item { SectionHeader("Apps instalados", installed.size, showInstalled) { showInstalled = !showInstalled } }
+            if (showInstalled) items(installed, key = { it.id }) { CompactAppCard(it, select) }
+        }
+        if (system.isNotEmpty()) {
+            item { SectionHeader("Apps e serviços do sistema", system.size, showSystem) { showSystem = !showSystem } }
+            if (showSystem) items(system, key = { it.id }) { CompactAppCard(it, select) }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int, expanded: Boolean, toggle: () -> Unit) {
+    Surface(onClick = toggle, modifier = Modifier.fillMaxWidth().semantics {
+        stateDescription = if (expanded) "Expandido" else "Recolhido"
+    }) {
+        Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            Caption(count.toString())
+            Text(if (expanded) "−" else "+", style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+private fun CompactAppCard(app: AuditedApp, select: (String) -> Unit) {
+    Surface(onClick = { select(app.id) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(app.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            RiskLabel(app.risk.level)
+        }
     }
 }
 

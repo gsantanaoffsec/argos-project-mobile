@@ -37,6 +37,7 @@ data class AuditedApp(
     val updatedAt: Long,
     val permissions: List<PermissionEntry>,
     val evidence: Evidence,
+    val isSystem: Boolean = evidence.source == Source.SYSTEM,
 ) {
     val risk = assess(evidence)
 }
