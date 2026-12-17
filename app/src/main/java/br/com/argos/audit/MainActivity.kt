@@ -265,6 +265,8 @@ private fun CompactAppCard(app: AuditedApp, select: (String) -> Unit) {
     }
 }
 
+private enum class CallSection { SETTINGS, SESSION, HISTORY, RECENT }
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: (String) -> Unit, open: (List<Intent>) -> Unit) {
@@ -279,15 +281,15 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
         reading.snapshot.isActive(it) && isRecent(it.after, now) && (it.app to it.permission) !in shownInSession
     } }.orEmpty()
     val settingsReady = review?.baseline != null
-    var showSession by rememberSaveable { mutableStateOf(true) }
-    var showHistory by rememberSaveable { mutableStateOf(false) }
-    var showRecent by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var expanded by rememberSaveable { mutableStateOf<CallSection?>(null) }
+    fun toggle(section: CallSection) {
+        expanded = if (expanded == section) null else section
+    }
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            Caption("Ligação suspeita")
             Text("Encerre a ligação.", Modifier.padding(vertical = 6.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge)
-            Text("Confirme o pedido pelo canal oficial da empresa.")
+            Caption("Confirme o pedido pelo canal oficial da empresa.")
         }
         stickyHeader {
             Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
@@ -296,34 +298,39 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
             }
         }
         item {
-            Panel {
-                Heading("Revise os acessos nas Configurações")
-                if (!settingsReady) Text(if (failed) "Toque em Atualizar para refazer a leitura inicial."
-                    else "Aguarde a leitura inicial para usar os atalhos e comparar o que mudou.")
-                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = settingsReady,
+            Button(onClick = { toggle(CallSection.SETTINGS) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(if (expanded == CallSection.SETTINGS) "Ocultar atalhos" else "Revisar acessos")
+            }
+        }
+        if (expanded == CallSection.SETTINGS) item {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (!settingsReady) Caption(if (failed) "Toque em Atualizar para tentar novamente."
+                    else "Aguarde a primeira leitura…")
+                OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = settingsReady,
                     onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
                     Text("Acessibilidade")
                 }
-                OutlinedButton(modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 54.dp),
+                OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                     enabled = settingsReady, onClick = { open(listOf(
                     Intent("android.settings.DEVICE_ADMIN_SETTINGS"),
                     Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"),
                     Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS),
                 )) }) { Text("Administradores do dispositivo") }
-                Caption("Se o aparelho abrir Segurança, busque por “Apps de administração do dispositivo”.")
+                Caption("Em Segurança, procure “Apps de administração do dispositivo”.")
             }
         }
         item {
-            SectionHeader("Nesta sessão", if (settingsReady) sessionChanges.size else null, showSession) {
-                showSession = !showSession
+            SectionHeader("Nesta sessão", if (settingsReady) sessionChanges.size else null, expanded == CallSection.SESSION) {
+                toggle(CallSection.SESSION)
             }
         }
-        if (showSession) {
+        if (expanded == CallSection.SESSION) {
             item {
                 Caption(when {
                     failed -> "Falha na leitura. Toque em Atualizar para tentar de novo."
                     !settingsReady -> "Fazendo a leitura inicial…"
-                    sessionChanges.isEmpty() -> "Nenhuma ativação de Acessibilidade ou administração foi confirmada desde a leitura inicial."
+                    sessionChanges.isEmpty() -> "Nenhuma ativação de Acessibilidade ou administração observada."
                     else -> "Acessos ativados desde a primeira leitura. O horário exato não é conhecido."
                 })
             }
@@ -333,9 +340,12 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
         }
         if (scan != null) {
             item {
-                SectionHeader("Outras mudanças recentes", changes.size, showHistory) { showHistory = !showHistory }
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                SectionHeader("Outras mudanças recentes", changes.size, expanded == CallSection.HISTORY) {
+                    toggle(CallSection.HISTORY)
+                }
             }
-            if (showHistory) {
+            if (expanded == CallSection.HISTORY) {
                 item {
                     Caption(if (changes.isEmpty()) "Nenhuma outra mudança recente foi confirmada."
                         else "Permissões e acessos ainda ativos, sem repetir os itens da sessão.")
@@ -345,9 +355,12 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
                 }
             }
             item {
-                SectionHeader("Instalados nas últimas 24 horas", recent.size, showRecent) { showRecent = !showRecent }
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                SectionHeader("Instalados nas últimas 24 horas", recent.size, expanded == CallSection.RECENT) {
+                    toggle(CallSection.RECENT)
+                }
             }
-            if (showRecent) {
+            if (expanded == CallSection.RECENT) {
                 if (recent.isEmpty()) item { Caption("Nenhuma instalação recente neste perfil.") }
                 items(recent, key = { it.id }) { CompactAppCard(it, select) }
             }
