@@ -53,25 +53,17 @@ fun ArgosTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AuditLogo(loading: Boolean) {
-    val gaze = if (loading) {
-        rememberInfiniteTransition(label = "Leitura local").animateFloat(
-            initialValue = 0f, targetValue = 0f,
-            animationSpec = infiniteRepeatable(keyframes {
-                durationMillis = 1400
-                -1f at 320 using FastOutSlowInEasing
-                1f at 930 using FastOutSlowInEasing
-            }), label = "Pupila",
+fun AuditLogo(active: Boolean) {
+    val gaze = if (active) {
+        rememberInfiniteTransition(label = "Olho do Argos").animateFloat(
+            initialValue = -1f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "Pupila",
         )
     } else null
-    val pupil = when {
-        !loading -> MaterialTheme.colorScheme.onSurface
-        isSystemInDarkTheme() -> Color(0xFF51E69D)
-        else -> Color(0xFF00834B)
-    }
+    val pupil = if (isSystemInDarkTheme()) Color(0xFF51E69D) else Color(0xFF00834B)
     Box(Modifier.size(38.dp)) {
-        Icon(painterResource(R.drawable.argos_frame), if (loading) "Leitura local em andamento" else null,
-            Modifier.fillMaxSize())
+        Icon(painterResource(R.drawable.argos_frame), null, Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize()) {
             val unit = size.width / 48f
             drawCircle(pupil, 5f * unit, center + Offset((gaze?.value ?: 0f) * 5f * unit, 0f))

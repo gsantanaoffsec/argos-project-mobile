@@ -91,6 +91,7 @@ private fun Argos(
     scan: suspend () -> Scan,
 ) {
     val context = LocalContext.current
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     var page by rememberSaveable { mutableStateOf(Screen.APPS) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Scan?>(null) }
@@ -140,7 +141,7 @@ private fun Argos(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        AuditLogo(loading)
+                        AuditLogo(active = lifecycleState == Lifecycle.State.RESUMED)
                         Text("Argos", style = MaterialTheme.typography.titleLarge)
                     }
                 },
@@ -164,6 +165,7 @@ private fun Argos(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
             if (failed) Text(if (data == null) "Não foi possível ler os apps. Toque em Atualizar para tentar novamente."
                 else "Dados desatualizados. Toque em Atualizar para tentar novamente.",
                 Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
@@ -302,7 +304,8 @@ private fun CallMode(scan: Scan?, review: CallReview?, failed: Boolean, select: 
                     onClick = { open(listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))) }) {
                     Text("Acessibilidade")
                 }
-                OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = settingsReady, onClick = { open(listOf(
+                OutlinedButton(modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 54.dp),
+                    enabled = settingsReady, onClick = { open(listOf(
                     Intent("android.settings.DEVICE_ADMIN_SETTINGS"),
                     Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity"),
                     Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS),
@@ -464,7 +467,7 @@ private val helpTopics = listOf(
     "Como ler o risco" to null,
     "Por que um app pede acesso?" to "Leitores de tela usam Acessibilidade. Apps de trabalho podem precisar de administração. Antes de revogar, veja se reconhece o app e precisa da função.",
     "O que o Argos não vê?" to "Uma permissão concedida não prova uso. Alguns acessos só podem ser confirmados nas Configurações e variam conforme o aparelho.",
-    "Como funciona a leitura?" to "O olho verde indica uma leitura local em andamento. O Argos não usa internet nem monitora em segundo plano. Para apagar o histórico, limpe os dados do Argos nas Configurações.",
+    "Como funciona a leitura?" to "O olho se move enquanto você usa o Argos. A barra no topo indica uma leitura em andamento. O Argos não usa internet nem monitora em segundo plano. Para apagar o histórico, limpe os dados do Argos nas Configurações.",
 )
 
 @Composable
